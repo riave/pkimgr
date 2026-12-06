@@ -1,5 +1,6 @@
 mod bundle;
 mod certificate;
+mod chain;
 
 pub use bundle::ca_bundle;
 pub use certificate::Certificate;
@@ -103,11 +104,11 @@ impl Catalog {
         let issuing = WESTARCTICA_ISSUING
             .map(|source| Entry::load(ISSUING, "Westarctica Issuing CA", false, source))
             .transpose()?;
-        let westarctica_bundle = root
-            .as_ref()
-            .zip(issuing.as_ref())
-            .map(|(root, issuing)| ca_bundle(&root.parsed, &issuing.parsed))
-            .transpose()?;
+        let westarctica_bundle = match (&root, &issuing) {
+            (Some(root), Some(issuing)) => Some(ca_bundle(&root.parsed, &issuing.parsed)?),
+            (None, None) => None,
+            _ => return Err("Westarctica requires both the root and issuing certificates".into()),
+        };
         let collections = vec![
             Collection::new(
                 "demo",

@@ -255,3 +255,51 @@ fn bundle_contains_exactly_the_two_ca_record_fingerprints() {
     expected.sort();
     assert_eq!(actual, expected);
 }
+
+fn bundle_error(root: &[u8], issuing: &[u8]) -> String {
+    let root = Certificate::parse(root, TEST_PROVENANCE).unwrap();
+    let issuing = Certificate::parse(issuing, TEST_PROVENANCE).unwrap();
+    ca_bundle(&root, &issuing).unwrap_err()
+}
+
+#[test]
+fn bundle_rejects_an_unrelated_ca_and_a_same_name_wrong_signer() {
+    let unrelated = include_bytes!("fixtures/ml-dsa-87-unrelated.pem");
+    let wrong_signer = include_bytes!("fixtures/ml-dsa-87-wrong-signer.pem");
+    assert!(bundle_error(ROOT, unrelated).contains("issuer must match"));
+    assert!(bundle_error(ROOT, wrong_signer).contains("Issuing CA signature does not verify"));
+}
+
+#[test]
+fn bundle_rejects_non_cas_wrong_algorithms_and_bad_key_usage_in_either_slot() {
+    let leaf = include_bytes!("fixtures/ml-dsa-87-non-ca.pem");
+    let ec = include_bytes!("fixtures/ec-ca.pem");
+    let wrong_usage = include_bytes!("fixtures/ml-dsa-87-wrong-usage.pem");
+    for (certificate, error) in [
+        (leaf.as_slice(), "basicConstraints cA=TRUE"),
+        (ec.as_slice(), "ML-DSA-87 key and signature profile"),
+        (wrong_usage.as_slice(), "keyUsage must include keyCertSign"),
+    ] {
+        assert!(bundle_error(certificate, ISSUING).contains(error));
+        assert!(bundle_error(ROOT, certificate).contains(error));
+    }
+}
+
+#[test]
+fn bundle_rejects_a_root_with_a_bad_self_signature() {
+    let mut root = der(ROOT);
+    let x509 = x509_cert::Certificate::from_der(&root).unwrap();
+    let signature_length = x509.signature().as_bytes().unwrap().len();
+    let signature_start = root.len() - signature_length;
+    root[signature_start] ^= 1;
+    assert!(bundle_error(&root, ISSUING).contains("Root CA signature does not verify"));
+    let unrelated = include_bytes!("fixtures/ml-dsa-87-unrelated.pem");
+    assert!(bundle_error(ISSUING, unrelated).contains("Root CA must be self-issued"));
+}
+
+#[test]
+fn bundle_rejects_a_signature_valid_chain_with_mismatched_key_identifiers() {
+    let root = include_bytes!("fixtures/ml-dsa-87-aki-root.pem");
+    let issuing = include_bytes!("fixtures/ml-dsa-87-wrong-aki.pem");
+    assert!(bundle_error(root, issuing).contains("authority key identifier must match"));
+}

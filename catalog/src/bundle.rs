@@ -27,14 +27,7 @@ fn der(tag: u8, fields: &[&[u8]]) -> Vec<u8> {
 }
 
 pub fn ca_bundle(root: &Certificate<'_>, issuing: &Certificate<'_>) -> Result<Vec<u8>, String> {
-    if !root.is_ca
-        || !issuing.is_ca
-        || root.der == issuing.der
-        || root.metadata.algorithm != "ML-DSA-87"
-        || issuing.metadata.algorithm != "ML-DSA-87"
-    {
-        return Err("The bundle requires two distinct ML-DSA-87 CA certificates".into());
-    }
+    crate::chain::validate_pair(root, issuing)?;
 
     // RFC 5652 SignedData with omitted content and an empty signerInfos set.
     // The implicitly tagged CertificateSet follows DER SET OF byte ordering.

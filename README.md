@@ -46,6 +46,13 @@ The public ML-DSA-87 fixtures under `catalog/tests/fixtures/` are a synthetic
 root and issuing CA generated for the tests with OpenSSL 3.5. Their private
 keys were discarded. These fixtures are never loaded into the app catalog.
 
+Westarctica chain verification uses the RustCrypto `ml-dsa` crate (0.1.2)
+and verifies signatures over the original DER certificate bodies. Publication
+requires two ML-DSA-87 CA certificates, a self-signed root, an issuing
+certificate signed by that root, and matching issuer and key identifiers.
+The additional negative fixtures are public certificates generated solely
+for the tests. Their disposable private keys were discarded.
+
 ## Collection gaps
 
 | Collection | Needed before publication |
