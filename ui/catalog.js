@@ -94,7 +94,12 @@ function showCollection(collection, control) {
 
 async function load() {
   try {
-    const collections = await invoke('list_collections');
+    const [collections, error] = await invoke('list_collections');
+    if (error) {
+      const alert = document.querySelector('#catalog-error');
+      alert.textContent = error;
+      alert.hidden = false;
+    }
     for (const collection of collections) {
       const item = element('li');
       const control = button(collection.name, () => showCollection(collection, control));

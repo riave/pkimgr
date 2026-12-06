@@ -1,6 +1,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use x509_cert::{
     der::{asn1::ObjectIdentifier, Decode},
     ext::pkix::BasicConstraints,
@@ -15,7 +16,7 @@ pub struct Metadata {
     pub not_after: String,
     pub algorithm: &'static str,
     pub fingerprint: String,
-    pub provenance: &'static str,
+    pub provenance: String,
 }
 
 #[derive(Serialize)]
@@ -27,7 +28,9 @@ pub struct Certificate<'a> {
     #[serde(skip)]
     pub(crate) is_ca: bool,
     #[serde(skip)]
-    source: &'a [u8],
+    source: Cow<'a, [u8]>,
+    #[serde(skip)]
+    pub(crate) is_test_fixture: bool,
     #[serde(skip)]
     extension: &'static str,
 }
@@ -63,11 +66,15 @@ fn decode_pem(source: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 impl<'a> Certificate<'a> {
-    pub fn parse(source: &'a [u8], provenance: &'static str) -> Result<Self, String> {
+    pub fn parse(source: &'a [u8], provenance: &str) -> Result<Self, String> {
+        Self::from_source(Cow::Borrowed(source), provenance.into())
+    }
+
+    pub(crate) fn from_source(source: Cow<'a, [u8]>, provenance: String) -> Result<Self, String> {
         let (der, extension) = if source.first() == Some(&0x30) {
             (source.to_vec(), "der")
         } else {
-            (decode_pem(source)?, "pem")
+            (decode_pem(&source)?, "pem")
         };
         let cert = x509_cert::Certificate::from_der(&der)
             .map_err(|err| format!("Invalid X.509 certificate: {err}"))?;
@@ -94,6 +101,11 @@ impl<'a> Certificate<'a> {
             .get_extension::<BasicConstraints>()
             .map_err(|_| "Invalid or duplicate basic constraints")?
             .is_some_and(|(_, constraint)| constraint.ca);
+        // The repository's ML-DSA and EC test fixtures use this organization.
+        let organization = ObjectIdentifier::new_unwrap("2.5.4.10");
+        let is_test_fixture = tbs.subject().iter().any(|attribute| {
+            attribute.oid == organization && attribute.value.value() == b"PKIMGR Tests"
+        });
         let metadata = Metadata {
             subject: tbs.subject().to_string(),
             issuer: tbs.issuer().to_string(),
@@ -107,13 +119,14 @@ impl<'a> Certificate<'a> {
             metadata,
             der,
             is_ca,
+            is_test_fixture,
             source,
             extension,
         })
     }
 
     pub fn source(&self) -> &[u8] {
-        self.source
+        &self.source
     }
 
     pub fn extension(&self) -> &'static str {

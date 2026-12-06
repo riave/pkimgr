@@ -1,4 +1,4 @@
-use pkimgr_catalog::{ca_bundle, Catalog, Certificate};
+use pkimgr_catalog::{ca_bundle, Catalog, Certificate, WestarcticaCatalog};
 use std::fs;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -242,7 +242,14 @@ fn bundle_contains_exactly_the_two_ca_record_fingerprints() {
     assert!(ca_bundle(&root, &root).is_err());
     let demo = Certificate::parse(DEMO, TEST_PROVENANCE).unwrap();
     assert!(ca_bundle(&root, &demo).is_err());
-    let extracted = openssl(&["pkcs7", "-inform", "DER", "-print_certs"], &bundle);
+    let actual = bundle_fingerprints(&bundle);
+    let mut expected = vec![root.metadata.fingerprint, issuing.metadata.fingerprint];
+    expected.sort();
+    assert_eq!(actual, expected);
+}
+
+fn bundle_fingerprints(bundle: &[u8]) -> Vec<String> {
+    let extracted = openssl(&["pkcs7", "-inform", "DER", "-print_certs"], bundle);
     let extracted = String::from_utf8(extracted).unwrap();
     let mut actual = Vec::new();
     for section in extracted.split("-----BEGIN CERTIFICATE-----").skip(1) {
@@ -251,9 +258,7 @@ fn bundle_contains_exactly_the_two_ca_record_fingerprints() {
         actual.push(fingerprint(&der(pem.as_bytes())));
     }
     actual.sort();
-    let mut expected = vec![root.metadata.fingerprint, issuing.metadata.fingerprint];
-    expected.sort();
-    assert_eq!(actual, expected);
+    actual
 }
 
 fn bundle_error(root: &[u8], issuing: &[u8]) -> String {
@@ -302,4 +307,138 @@ fn bundle_rejects_a_signature_valid_chain_with_mismatched_key_identifiers() {
     let root = include_bytes!("fixtures/ml-dsa-87-aki-root.pem");
     let issuing = include_bytes!("fixtures/ml-dsa-87-wrong-aki.pem");
     assert!(bundle_error(root, issuing).contains("authority key identifier must match"));
+}
+
+const ROOT_RECORD: &str = r#"{
+  "source": "PKIMGR test Root fixture",
+  "approved_by": "Test approver A",
+  "approved_on": "2026-12-06"
+}"#;
+const ISSUING_RECORD: &str = r#"{
+  "source": "PKIMGR test Issuing fixture",
+  "approved_by": "Test approver B",
+  "approved_on": "2026-12-07"
+}"#;
+
+fn write_test_directory() -> tempfile::TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("root.cert"), ROOT).unwrap();
+    fs::write(folder.path().join("root.json"), ROOT_RECORD).unwrap();
+    fs::write(folder.path().join("issuing.cert"), der(ISSUING)).unwrap();
+    fs::write(folder.path().join("issuing.json"), ISSUING_RECORD).unwrap();
+    folder
+}
+
+#[test]
+fn isolated_directory_exposes_two_records_and_three_save_options() {
+    let directory = write_test_directory();
+    let catalog =
+        Catalog::load_westarctica_directory(directory.path(), WestarcticaCatalog::Test).unwrap();
+    let listing = serde_json::to_value(catalog.collections()).unwrap();
+    let test_collection = &listing[4];
+    assert_eq!(test_collection["id"], "westarctica-test");
+    assert_eq!(test_collection["name"], "Westarctica test catalog");
+    assert_eq!(test_collection["chain"], "ML-DSA-87");
+    assert_eq!(test_collection["bundle"]["filename"], "westarctica-ca.p7b");
+    let records = test_collection["certificates"].as_array().unwrap();
+    assert_eq!(records.len(), 2);
+    let destination = tempfile::tempdir().unwrap();
+    let mut expected = Vec::new();
+    for (record, input) in records.iter().zip([
+        (
+            "root",
+            "Westarctica Root CA",
+            "westarctica-root-ca.pem",
+            "Test approver A on 2026-12-06",
+        ),
+        (
+            "issuing",
+            "Westarctica Issuing CA",
+            "westarctica-issuing-ca.der",
+            "Test approver B on 2026-12-07",
+        ),
+    ]) {
+        let (stem, name, filename, approval) = input;
+        assert_eq!(record["name"], name);
+        assert_eq!(record["demo"], true);
+        let metadata = record["provenance"].as_str().unwrap();
+        assert!(metadata.contains(&format!(
+            "PKIMGR test {}",
+            if stem == "root" { "Root" } else { "Issuing" }
+        )));
+        assert!(metadata.contains(approval));
+        let download = catalog
+            .download("westarctica-test", record["id"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(download.filename, filename);
+        let saved_path = destination.path().join(filename);
+        download.save_to(&saved_path).unwrap();
+        assert_eq!(
+            fs::read(saved_path).unwrap(),
+            fs::read(directory.path().join(format!("{stem}.cert"))).unwrap()
+        );
+        expected.push(record["fingerprint"].as_str().unwrap().to_owned());
+    }
+    let bundle = catalog
+        .download("westarctica-test", "westarctica-ca")
+        .unwrap();
+    let bundle_path = destination.path().join(bundle.filename.as_ref());
+    bundle.save_to(&bundle_path).unwrap();
+    expected.sort();
+    assert_eq!(
+        bundle_fingerprints(&fs::read(bundle_path).unwrap()),
+        expected
+    );
+    assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 3);
+}
+
+#[test]
+fn fixture_directory_cannot_publish_in_any_real_collection() {
+    let directory = write_test_directory();
+    let error = Catalog::load_westarctica_directory(directory.path(), WestarcticaCatalog::Approved)
+        .err()
+        .unwrap();
+    assert!(error.contains("test fixture and cannot be published"));
+    let catalog =
+        Catalog::load_westarctica_directory(directory.path(), WestarcticaCatalog::Test).unwrap();
+    for id in ["westarctica", "dod", "basu-howard"] {
+        let collection = catalog
+            .collections()
+            .iter()
+            .find(|entry| entry.id == id)
+            .unwrap();
+        assert!(collection.certificates.is_empty());
+        assert!(collection.bundle.is_none());
+        assert!(catalog.download(id, "westarctica-root-ca").is_none());
+        assert!(catalog.download(id, "westarctica-issuing-ca").is_none());
+        assert!(catalog.download(id, "westarctica-ca").is_none());
+    }
+}
+
+#[test]
+fn directory_loader_rejects_an_invalid_pair_missing_file_and_invalid_provenance() {
+    let directory = write_test_directory();
+    let path = directory.path();
+    let error = || {
+        Catalog::load_westarctica_directory(path, WestarcticaCatalog::Test)
+            .err()
+            .unwrap()
+    };
+    fs::write(
+        path.join("issuing.cert"),
+        include_bytes!("fixtures/ml-dsa-87-wrong-signer.pem"),
+    )
+    .unwrap();
+    assert!(error().contains("Issuing CA signature does not verify"));
+    fs::remove_file(path.join("issuing.cert")).unwrap();
+    assert!(error().contains("Could not read"));
+    assert!(error().contains("issuing.cert"));
+    fs::write(
+        path.join("root.json"),
+        ROOT_RECORD.replace("2026-12-06", "2026-02-30"),
+    )
+    .unwrap();
+    assert!(error().contains("valid YYYY-MM-DD approval date"));
+    fs::write(path.join("root.json"), r#"{"source": "Test"}"#).unwrap();
+    assert!(error().contains("missing field"));
 }

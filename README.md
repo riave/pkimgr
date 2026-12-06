@@ -49,9 +49,57 @@ keys were discarded. These fixtures are never loaded into the app catalog.
 Westarctica chain verification uses the RustCrypto `ml-dsa` crate (0.1.2)
 and verifies signatures over the original DER certificate bodies. Publication
 requires two ML-DSA-87 CA certificates, a self-signed root, an issuing
-certificate signed by that root, and matching issuer and key identifiers.
+certificate signed by that root, and matching issuer names and key identifiers when the issuing certificate supplies one.
 The additional negative fixtures are public certificates generated solely
 for the tests. Their disposable private keys were discarded.
+
+## Supply approved Westarctica certificates
+
+Put the four files below in a directory controlled by the publication operator.
+Each `.cert` file must contain exactly one public X.509 certificate in PEM or
+DER. Put the authentic Westarctica Root CA in `root.cert` and the authentic
+Westarctica Issuing CA in `issuing.cert`.
+
+```text
+westarctica/
+├── root.cert
+├── root.json
+├── issuing.cert
+└── issuing.json
+```
+
+Each JSON file describes the certificate with the same stem. Use a source URL
+or a traceable distribution reference, the approver's name or identifier, and
+the approval date in `YYYY-MM-DD` format. Replace all example values with the
+actual provenance for that certificate.
+
+```json
+{
+  "source": "https://example.org/ca/root",
+  "approved_by": "Approver name or identifier",
+  "approved_on": "2026-12-06"
+}
+```
+
+Launch the app with the approved directory:
+
+```sh
+cargo run --locked -p pkimgr -- --westarctica-catalog /path/to/westarctica
+```
+
+The directory is read at startup. Invalid or incomplete inputs leave
+Westarctica empty and show an error in the app. A valid pair is available as
+two individual downloads, with the original encoding and bytes, and a
+generated `westarctica-ca.p7b` containing exactly those two certificates.
+Supply the two certificates and their provenance records only. The app
+validates the chain and the provenance fields. The publication operator is
+responsible for verifying the source and approval before providing the files.
+
+Starting the app without a directory leaves the real Westarctica collection
+empty. For isolated verification, a debug build accepts the same layout with
+`--westarctica-test-catalog DIRECTORY` and displays the records under
+**Westarctica test catalog**. The repository's marked test fixtures are
+rejected by the approved-input mode.
 
 ## Collection gaps
 
