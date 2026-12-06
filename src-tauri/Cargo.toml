@@ -1,0 +1,16 @@
+[package]
+name = "pkimgr"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+pkimgr-catalog = { path = "../catalog" }
+tauri = "2"
+tauri-plugin-dialog = "2"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
