@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PKIMGR</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="catalog.js" defer></script>
+</head>
+<body>
+  <header><h1>PKIMGR</h1></header>
+  <div class="layout">
+    <nav aria-label="Certificate collections">
+      <h2>Collections</h2>
+      <ul id="collections"></ul>
+    </nav>
+    <main>
+      <section aria-labelledby="collection-name">
+        <h2 id="collection-name">Certificate catalog</h2>
+        <div id="collection-content"></div>
+      </section>
+      <section id="details" aria-labelledby="certificate-name" hidden></section>
+      <p id="status" role="status"></p>
+    </main>
+  </div>
+</body>
+</html>

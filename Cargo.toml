@@ -1,0 +1,4 @@
+[workspace]
+members = ["catalog", "src-tauri"]
+default-members = ["catalog"]
+resolver = "2"

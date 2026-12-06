@@ -1,0 +1,14 @@
+{
+  "productName": "PKIMGR",
+  "version": "0.1.0",
+  "identifier": "com.riave.pkimgr",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "windows": [{ "title": "PKIMGR", "width": 900, "height": 750 }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    },
+    "withGlobalTauri": true
+  },
+  "bundle": { "active": false }
+}
